@@ -1,6 +1,7 @@
 package io.github.bayraminadresi.app_mixer
 
 import android.Manifest
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -61,7 +62,7 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
                     "openAccessibility" -> {
-                        startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        openAccessibility()
                         result.success(true)
                     }
                     "setVolume" -> {
@@ -101,6 +102,25 @@ class MainActivity : FlutterActivity() {
             p.edit().putString("order", order.joinToString("\n")).apply()
         }
         return order.filter { it in pkgs }
+    }
+
+    /** Straight to this app's switch where Android allows it, else the Accessibility list. */
+    private fun openAccessibility() {
+        val component = ComponentName(this, VolumeKeyService::class.java).flattenToString()
+        val details = Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS")
+            .putExtra(Intent.EXTRA_COMPONENT_NAME, component)
+        try {
+            startActivity(details)
+        } catch (_: Exception) {
+            // Highlights this app's row in the list where Settings supports it.
+            startActivity(
+                Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                    .putExtra(":settings:fragment_args_key", component)
+                    .putExtra(":settings:show_fragment_args", android.os.Bundle().apply {
+                        putString(":settings:fragment_args_key", component)
+                    })
+            )
+        }
     }
 
     private fun apps(): List<Map<String, Any?>> {

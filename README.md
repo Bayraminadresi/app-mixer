@@ -14,6 +14,7 @@ Android has one volume for all media. When two apps play at once, say a meeting 
 
 - **A slider for every app that plays sound**, from 0% to 200%, plus a mute button. The list keeps its order, and each app's volume is remembered.
 - **A volume panel on the volume keys** (optional): it looks like the Nothing OS panel, with a slider for each playing app next to the media slider. The icon of the open app is on top. **>** opens ring, notification, alarm and call volume. During calls and on the lock screen the keys work as usual.
+- **Guided setup**: when you turn the mixer on, it asks you to turn on the volume panel in Accessibility, takes you there, and starts by itself when you come back. If the switch is grey, open App info for App Mixer, tap ⋮ and choose *Allow restricted settings* (Android 13+ asks this for apps installed outside the Play Store).
 - **Earpiece warning**: when a call or meeting app sends all sound to the earpiece, the app tells you to tap that app's speaker button. Android does not let other apps change this.
 - **Runs only when you want it**: the mixer starts when you turn it on and turns itself off after 10 minutes with no sound, or with *Stop* in its notification. When it is off, nothing runs in the background.
 - English and Turkish. A short tour on first start.

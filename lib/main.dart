@@ -111,9 +111,17 @@ class _MixerPageState extends State<MixerPage> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  /// Set when the user went to Accessibility from the "turn on" dialog:
+  /// the mixer starts as soon as they come back.
+  bool _startOnReturn = false;
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
     if (s == AppLifecycleState.resumed) {
+      if (_startOnReturn) {
+        _startOnReturn = false;
+        _start();
+      }
       _startPolling();
     } else {
       timer?.cancel();
@@ -144,10 +152,55 @@ class _MixerPageState extends State<MixerPage> with WidgetsBindingObserver {
     });
   }
 
-  Future<void> _toggle(bool on) async {
-    await _ch.invokeMethod(on ? 'start' : 'stop');
+  Future<void> _start() async {
+    await _ch.invokeMethod('start');
     await Future.delayed(const Duration(milliseconds: 400));
     _refresh();
+  }
+
+  Future<void> _toggle(bool on) async {
+    if (!on) {
+      await _ch.invokeMethod('stop');
+      await Future.delayed(const Duration(milliseconds: 400));
+      _refresh();
+      return;
+    }
+    // The volume key panel needs Accessibility. Ask before starting, while it is off.
+    final st = await _ch.invokeMapMethod<String, dynamic>('status');
+    if (st?['panel'] == true || !mounted) return _start();
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.volume_up_outlined),
+        title: Text(t('Turn on the volume panel', 'Ses panelini aç')),
+        content: Text(t(
+            'To change each app\'s volume with the volume keys, turn on "App Mixer volume panel" in '
+                'Accessibility. Then come back: the mixer starts by itself.\n\n'
+                'If the switch is grey: open App info for App Mixer, tap ⋮ and choose '
+                '"Allow restricted settings".',
+            'Her uygulamanın sesini ses tuşlarıyla ayarlamak için Erişilebilirlik\'te '
+                '"App Mixer ses paneli"ni aç. Sonra geri dön: mikser kendiliğinden başlar.\n\n'
+                'Anahtar griyse: App Mixer\'ın Uygulama bilgisi sayfasında ⋮\'ye dokunup '
+                '"Kısıtlanmış ayarlara izin ver"i seç.')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(t('Start without it', 'Panelsiz başlat')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(t('OK', 'Tamam')),
+          ),
+        ],
+      ),
+    );
+    if (go == null) return; // dismissed: stay off
+    if (go) {
+      _startOnReturn = true;
+      await _ch.invokeMethod('openAccessibility');
+    } else {
+      await _start();
+    }
   }
 
   void _setVolume(String p, double v) {
@@ -200,25 +253,20 @@ class _MixerPageState extends State<MixerPage> with WidgetsBindingObserver {
               ),
             ),
           ],
-          const SizedBox(height: 8),
-          Card(
-            child: ListTile(
-              leading: Icon(panel ? Icons.volume_up : Icons.volume_off_outlined),
-              title: Text(t('Volume key panel', 'Ses tuşu paneli')),
-              subtitle: Text(panel
-                  ? (running
-                      ? t('On — press a volume key to see every app’s slider.',
-                          'Açık — ses tuşuna basınca her uygulamanın kaydırıcısı çıkar.')
-                      : t('Ready — works while the mixer is on. Until then the volume keys work as usual.',
-                          'Hazır — mikser açıkken çalışır. O zamana kadar ses tuşları her zamanki gibi.'))
-                  : t('Off — tap, then turn on "App Mixer volume panel" under Accessibility.',
-                      'Kapalı — dokun, Erişilebilirlik’te "App Mixer ses paneli"ni aç.')),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => _ch.invokeMethod('openAccessibility'),
+          if (!panel) ...[
+            const SizedBox(height: 8),
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.volume_off_outlined),
+                title: Text(t('Volume key panel is off', 'Ses tuşu paneli kapalı')),
+                subtitle: Text(t('Tap, then turn on "App Mixer volume panel" in Accessibility.',
+                    'Dokun, Erişilebilirlik’te "App Mixer ses paneli"ni aç.')),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _ch.invokeMethod('openAccessibility'),
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
-          _modeCard(cs),
+          ],
+          if (!dump) ...[const SizedBox(height: 8), _modeCard(cs)],
           if (error != null && running)
             Padding(
               padding: const EdgeInsets.only(top: 8),
@@ -278,6 +326,22 @@ class _MixerPageState extends State<MixerPage> with WidgetsBindingObserver {
                   const SizedBox(height: 12),
                   ListTile(
                     contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.volume_up_outlined),
+                    title: Text(t('Volume key panel', 'Ses tuşu paneli')),
+                    subtitle: Text(panel ? t('On', 'Açık') : t('Off', 'Kapalı')),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => _ch.invokeMethod('openAccessibility'),
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(dump ? Icons.check_circle_outline : Icons.usb),
+                    title: Text(t('Full mode', 'Tam mod')),
+                    subtitle: Text(dump
+                        ? t('On — every app that plays sound is found.', 'Açık — ses çalan her uygulama bulunur.')
+                        : t('Off — see the main screen to turn it on.', 'Kapalı — açmak için ana ekrana bak.')),
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
                     leading: const Icon(Icons.slideshow_outlined),
                     title: Text(t('Show the tour again', 'Tanıtımı tekrar göster')),
                     onTap: () async {
@@ -309,17 +373,6 @@ class _MixerPageState extends State<MixerPage> with WidgetsBindingObserver {
   }
 
   Widget _modeCard(ColorScheme cs) {
-    if (dump) {
-      return Card(
-        color: cs.secondaryContainer,
-        child: ListTile(
-          leading: const Icon(Icons.check_circle_outline),
-          title: Text(t('Full mode', 'Tam mod')),
-          subtitle: Text(t('Every app that plays sound is found automatically.',
-              'Ses çalan her uygulama otomatik bulunur.')),
-        ),
-      );
-    }
     final cmd = 'adb shell pm grant $pkg android.permission.DUMP';
     return Card(
       color: cs.tertiaryContainer,
