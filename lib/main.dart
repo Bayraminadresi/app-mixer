@@ -50,7 +50,7 @@ class MixerPage extends StatefulWidget {
 }
 
 class _MixerPageState extends State<MixerPage> with WidgetsBindingObserver {
-  bool running = false, dump = false, earpiece = false;
+  bool running = false, dump = false, earpiece = false, panel = false;
   String pkg = '';
   String? error;
   List<AppEntry> apps = [];
@@ -104,6 +104,7 @@ class _MixerPageState extends State<MixerPage> with WidgetsBindingObserver {
       running = st?['running'] == true;
       dump = st?['dump'] == true;
       earpiece = st?['earpiece'] == true;
+      panel = st?['panel'] == true;
       pkg = st?['package'] as String? ?? '';
       error = st?['error'] as String?;
       apps = list.map(AppEntry.new).toList();
@@ -155,6 +156,20 @@ class _MixerPageState extends State<MixerPage> with WidgetsBindingObserver {
               ),
             ),
           ],
+          const SizedBox(height: 8),
+          Card(
+            child: ListTile(
+              leading: Icon(panel ? Icons.volume_up : Icons.volume_off_outlined),
+              title: Text(t('Volume key panel', 'Ses tuşu paneli')),
+              subtitle: Text(panel
+                  ? t('On — press a volume key to see every app’s slider.',
+                      'Açık — ses tuşuna basınca her uygulamanın kaydırıcısı çıkar.')
+                  : t('Off — tap, then turn on "App Mixer volume panel" under Accessibility.',
+                      'Kapalı — dokun, Erişilebilirlik’te "Ses Mikseri ses paneli"ni aç.')),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => _ch.invokeMethod('openAccessibility'),
+            ),
+          ),
           const SizedBox(height: 8),
           _modeCard(cs),
           if (error != null && running)

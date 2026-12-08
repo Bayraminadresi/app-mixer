@@ -39,6 +39,7 @@ class MainActivity : FlutterActivity() {
                             "package" to packageName,
                             "error" to MixerService.lastError,
                             "earpiece" to earpiece(),
+                            "panel" to VolumeKeyService.isEnabled(this),
                         )
                     )
                     "start" -> {
@@ -50,6 +51,10 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
                     "apps" -> result.success(apps())
+                    "openAccessibility" -> {
+                        startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        result.success(true)
+                    }
                     "setVolume" -> {
                         val pkg = call.argument<String>("pkg")!!
                         val v = call.argument<Double>("value")!!.toFloat()

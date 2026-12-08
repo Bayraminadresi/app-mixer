@@ -1,0 +1,4 @@
+<resources>
+    <string name="a11y_label">App Mixer volume panel</string>
+    <string name="a11y_description">Shows a volume panel with a slider for every app that is playing sound when you press the volume keys. It only listens to the volume keys; it does not read the screen.</string>
+</resources>
