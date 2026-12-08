@@ -1,4 +1,4 @@
 <resources>
     <string name="a11y_label">Ses Mikseri ses paneli</string>
-    <string name="a11y_description">Ses tuşlarına basınca, ses çalan her uygulama için ayrı kaydırıcısı olan bir ses paneli gösterir. Yalnız ses tuşlarını dinler; ekranı okumaz.</string>
+    <string name="a11y_description">Ses tuşlarına basınca, ses çalan her uygulama için ayrı kaydırıcısı olan bir ses paneli gösterir. Ses tuşlarını dinler ve simgesini göstermek için hangi uygulamanın açık olduğunu bilir. Ekrandaki içeriği okumaz.</string>
 </resources>

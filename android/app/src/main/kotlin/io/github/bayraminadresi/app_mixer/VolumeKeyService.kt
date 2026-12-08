@@ -2,6 +2,7 @@ package io.github.bayraminadresi.app_mixer
 
 import android.accessibilityservice.AccessibilityService
 import android.app.KeyguardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.PixelFormat
@@ -17,16 +18,19 @@ import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.widget.LinearLayout
+import android.widget.Space
 import kotlin.math.roundToInt
 
 /**
- * Takes over the volume keys (outside calls) and shows a Nothing-style panel:
- * the media slider first, then one slider per app that is playing sound.
+ * Takes over the volume keys (outside calls) and shows a Nothing-style panel.
+ * Collapsed: the open app's icon on top, the media slider, then one slider per app playing sound.
+ * Expanded (">"): media plus ring, notification, alarm and call volume, like the Nothing panel.
  */
 class VolumeKeyService : AccessibilityService() {
 
     companion object {
         private const val HIDE_MS = 3000L
+        private const val HIDE_EXPANDED_MS = 6000L
 
         fun isEnabled(ctx: Context): Boolean {
             val list = Settings.Secure.getString(
@@ -38,19 +42,33 @@ class VolumeKeyService : AccessibilityService() {
         }
     }
 
+    private class StreamDef(val stream: Int, val icon: Int)
+
+    private val extraStreams = listOf(
+        StreamDef(AudioManager.STREAM_RING, R.drawable.ic_bell),
+        StreamDef(AudioManager.STREAM_NOTIFICATION, R.drawable.ic_message),
+        StreamDef(AudioManager.STREAM_ALARM, R.drawable.ic_alarm),
+        StreamDef(AudioManager.STREAM_VOICE_CALL, R.drawable.ic_call),
+    )
+
     private val main = Handler(Looper.getMainLooper())
     private lateinit var am: AudioManager
     private lateinit var wm: WindowManager
     private var root: View? = null
+    private var expanded = false
+    private var foregroundPkg: String? = null
+    private var shownForeground: String? = null
     private var mediaSlider: PillSlider? = null
     private var ringerButton: CircleButton? = null
+    private val streamSliders = LinkedHashMap<Int, PillSlider>()
     private val appSliders = LinkedHashMap<String, PillSlider>()
     private var shownApps: List<String> = emptyList()
     private val hide = Runnable { hidePanel() }
     private val refresh = object : Runnable {
         override fun run() {
             if (root == null) return
-            if (currentApps() != shownApps) build() else syncLevels()
+            if (!expanded && (currentApps() != shownApps || foregroundPkg != shownForeground)) build()
+            else syncLevels()
             main.postDelayed(this, 700)
         }
     }
@@ -60,7 +78,18 @@ class VolumeKeyService : AccessibilityService() {
         wm = getSystemService(WindowManager::class.java)
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    /** Remembers the app in front, using only window-change events (no screen content). */
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = event.packageName?.toString() ?: return
+        val cls = event.className?.toString() ?: return
+        if (pkg == packageName || pkg == "com.android.systemui") return
+        val isActivity = try {
+            packageManager.getActivityInfo(ComponentName(pkg, cls), 0); true
+        } catch (_: Exception) { false }
+        if (isActivity) foregroundPkg = pkg
+    }
+
     override fun onInterrupt() {}
 
     override fun onUnbind(intent: Intent?): Boolean {
@@ -91,27 +120,27 @@ class VolumeKeyService : AccessibilityService() {
         return true
     }
 
+    /** Playing apps, the open app first, then the app list's stable order. */
     private fun currentApps(): List<String> {
         if (!MixerService.running) return emptyList()
         val playing = MixerService.sessions.values.filter { it.playing && it.effect != null }
             .map { it.pkg }.toSet()
-        // Same stable order as the app's list.
         val order = getSharedPreferences("mixer_order", MODE_PRIVATE).getString("order", "")!!
             .split('\n')
-        return playing.sortedBy { p -> order.indexOf(p).let { if (it < 0) Int.MAX_VALUE else it } }
+        return playing.sortedWith(compareBy<String> { if (it == foregroundPkg) 0 else 1 }
+            .thenBy { p -> order.indexOf(p).let { if (it < 0) Int.MAX_VALUE else it } })
     }
 
     private fun showPanel() {
-        if (root == null) build() else syncLevels()
-        main.removeCallbacks(hide)
-        main.postDelayed(hide, HIDE_MS)
+        if (root == null) { expanded = false; build() } else syncLevels()
+        keepOpen()
         main.removeCallbacks(refresh)
         main.postDelayed(refresh, 700)
     }
 
     private fun keepOpen() {
         main.removeCallbacks(hide)
-        main.postDelayed(hide, HIDE_MS)
+        main.postDelayed(hide, if (expanded) HIDE_EXPANDED_MS else HIDE_MS)
     }
 
     private fun hidePanel() {
@@ -125,10 +154,31 @@ class VolumeKeyService : AccessibilityService() {
 
     private fun dp(v: Float) = (v * resources.displayMetrics.density).roundToInt()
 
+    private fun appIcon(pkg: String?) =
+        pkg?.let { try { packageManager.getApplicationIcon(it) } catch (_: Exception) { null } }
+
+    private fun toggleMute(pkg: String) {
+        val v = MixerService.volumeOf(this, pkg)
+        MixerService.setVolume(this, pkg, if (v == 0f) 1f else 0f)
+        syncLevels()
+    }
+
+    private fun setStream(stream: Int, f: Float) {
+        val min = if (stream == AudioManager.STREAM_VOICE_CALL || stream == AudioManager.STREAM_ALARM)
+            am.getStreamMinVolume(stream) else 0
+        val max = am.getStreamMaxVolume(stream)
+        try {
+            am.setStreamVolume(stream, maxOf(min, (f * max).roundToInt()), 0)
+        } catch (_: SecurityException) {
+            // Do Not Disturb can forbid changing ring/notification volume.
+        }
+    }
+
     private fun build() {
         val colors = PanelColors(this)
-        val apps = currentApps()
-        shownApps = apps
+        val apps = if (expanded) emptyList() else currentApps()
+        shownApps = if (expanded) shownApps else apps
+        shownForeground = foregroundPkg
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(8f), dp(8f), dp(12f), dp(12f))
@@ -140,65 +190,98 @@ class VolumeKeyService : AccessibilityService() {
             }
         }
 
-        fun column(top: View, slider: PillSlider) = LinearLayout(this).apply {
+        fun column(top: View?, slider: PillSlider, bottom: View? = null) = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
-            addView(top, LinearLayout.LayoutParams(dp(57f), dp(57f)))
+            addView(top ?: Space(context), LinearLayout.LayoutParams(dp(57f), dp(57f)))
             addView(slider, LinearLayout.LayoutParams(dp(57f), dp(277f)).apply { topMargin = dp(9f) })
+            if (bottom != null) {
+                addView(bottom, LinearLayout.LayoutParams(dp(57f), dp(57f)).apply { topMargin = dp(9f) })
+            }
         }
+        fun addColumn(col: View, first: Boolean = false) = row.addView(
+            col,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { if (!first) leftMargin = dp(10f) }
+        )
 
-        // Media column: ringer button + media slider, as in the Nothing panel.
-        val ringer = CircleButton(this, colors).apply {
+        // Top of the panel: the app that is open right now. Tap mutes it if it plays sound.
+        val fg = foregroundPkg
+        val top = CircleButton(this, colors).apply {
+            tintIcon = false
+            icon = appIcon(fg) ?: getDrawable(R.drawable.ic_vol_up)?.mutate().also { tintIcon = true }
             setOnClickListener {
                 keepOpen()
-                try {
-                    am.ringerMode = if (am.ringerMode == AudioManager.RINGER_MODE_NORMAL)
-                        AudioManager.RINGER_MODE_VIBRATE else AudioManager.RINGER_MODE_NORMAL
-                } catch (_: SecurityException) {}
-                syncLevels()
+                if (fg != null && MixerService.sessions.values.any { it.pkg == fg && it.effect != null }) toggleMute(fg)
             }
         }
-        ringerButton = ringer
         val media = PillSlider(
             this, colors, getDrawable(R.drawable.ic_music)?.mutate(), showChevron = true, markAt = null,
-            onChange = { f ->
-                val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                am.setStreamVolume(AudioManager.STREAM_MUSIC, (f * max).roundToInt(), 0)
-            },
+            onChange = { f -> setStream(AudioManager.STREAM_MUSIC, f) },
             onTouch = { keepOpen() },
             onChevron = {
-                hidePanel()
-                startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                expanded = !expanded
+                build()
+                keepOpen()
             },
-        )
+        ).apply { chevronFlipped = expanded }
         mediaSlider = media
-        row.addView(column(ringer, media))
-
-        appSliders.clear()
-        for (pkg in apps) {
-            val icon = CircleButton(this, colors).apply {
-                tintIcon = false
-                icon = try { packageManager.getApplicationIcon(pkg) } catch (_: Exception) { null }
-                setOnClickListener {
-                    keepOpen()
-                    val v = MixerService.volumeOf(this@VolumeKeyService, pkg)
-                    MixerService.setVolume(this@VolumeKeyService, pkg, if (v == 0f) 1f else 0f)
-                    syncLevels()
-                }
+        val settings = CircleButton(this, colors).apply {
+            icon = getDrawable(R.drawable.ic_tune)?.mutate()
+            setOnClickListener {
+                hidePanel()
+                startActivity(
+                    Intent(this@VolumeKeyService, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                )
             }
-            val s = PillSlider(
-                this, colors, null, showChevron = false, markAt = 0.5f,
-                onChange = { f ->
-                    MixerService.setVolume(this, pkg, f * MixerService.MAX_VOLUME)
-                    appSliders[pkg]?.caption = "${(f * MixerService.MAX_VOLUME * 100).roundToInt()}%"
-                },
-                onTouch = { keepOpen() },
-                onChevron = {},
-            )
-            appSliders[pkg] = s
-            row.addView(column(icon, s), LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                leftMargin = dp(10f)
-            })
+        }
+        addColumn(column(top, media, settings), first = true)
+
+        streamSliders.clear()
+        ringerButton = null
+        appSliders.clear()
+        if (expanded) {
+            for (def in extraStreams) {
+                val s = PillSlider(
+                    this, colors, getDrawable(def.icon)?.mutate(), showChevron = false, markAt = null,
+                    onChange = { f -> setStream(def.stream, f) },
+                    onTouch = { keepOpen() },
+                    onChevron = {},
+                )
+                streamSliders[def.stream] = s
+                // Ringer mode (sound / vibrate) sits above the ring slider.
+                val head = if (def.stream == AudioManager.STREAM_RING) CircleButton(this, colors).apply {
+                    setOnClickListener {
+                        keepOpen()
+                        try {
+                            am.ringerMode = if (am.ringerMode == AudioManager.RINGER_MODE_NORMAL)
+                                AudioManager.RINGER_MODE_VIBRATE else AudioManager.RINGER_MODE_NORMAL
+                        } catch (_: SecurityException) {}
+                        syncLevels()
+                    }
+                }.also { ringerButton = it } else null
+                addColumn(column(head, s))
+            }
+        } else {
+            for (pkg in apps) {
+                val icon = CircleButton(this, colors).apply {
+                    tintIcon = false
+                    icon = appIcon(pkg)
+                    setOnClickListener { keepOpen(); toggleMute(pkg) }
+                }
+                val s = PillSlider(
+                    this, colors, null, showChevron = false, markAt = 0.5f,
+                    onChange = { f ->
+                        MixerService.setVolume(this, pkg, f * MixerService.MAX_VOLUME)
+                        appSliders[pkg]?.caption = "${(f * MixerService.MAX_VOLUME * 100).roundToInt()}%"
+                    },
+                    onTouch = { keepOpen() },
+                    onChevron = {},
+                )
+                appSliders[pkg] = s
+                addColumn(column(icon, s))
+            }
         }
         syncLevels()
 
@@ -229,9 +312,14 @@ class VolumeKeyService : AccessibilityService() {
         }
     }
 
+    private fun level(stream: Int): Float {
+        val max = am.getStreamMaxVolume(stream).coerceAtLeast(1)
+        return am.getStreamVolume(stream).toFloat() / max
+    }
+
     private fun syncLevels() {
-        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        if (mediaSlider?.dragging != true) mediaSlider?.level = am.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max
+        mediaSlider?.let { if (!it.dragging) it.level = level(AudioManager.STREAM_MUSIC) }
+        for ((stream, s) in streamSliders) if (!s.dragging) s.level = level(stream)
         ringerButton?.icon = getDrawable(
             when (am.ringerMode) {
                 AudioManager.RINGER_MODE_VIBRATE -> R.drawable.ic_vibrate

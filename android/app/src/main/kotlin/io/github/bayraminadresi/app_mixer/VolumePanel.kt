@@ -75,6 +75,8 @@ class PillSlider(
 ) : View(ctx) {
     var level = 0f
         set(value) { field = value.coerceIn(0f, 1f); invalidate() }
+    var chevronFlipped = false
+        set(value) { field = value; invalidate() }
     var caption: String? = null
         set(value) { field = value; invalidate() }
 
@@ -136,7 +138,10 @@ class PillSlider(
             val cy = height - dp(30f)
             d.setBounds((cx - s / 2).toInt(), (cy - s / 2).toInt(), (cx + s / 2).toInt(), (cy + s / 2).toInt())
             d.setTint(colors.icon)
+            c.save()
+            if (chevronFlipped) c.rotate(180f, cx, cy)
             d.draw(c)
+            c.restore()
         }
     }
 
