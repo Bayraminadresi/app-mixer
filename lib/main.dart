@@ -2,16 +2,40 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-void main() => runApp(const MixerApp());
+import 'onboarding.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  prefs = await SharedPreferences.getInstance();
+  runApp(const MixerApp());
+}
 
 const _ch = MethodChannel('app_mixer/control');
 
-bool get _tr => WidgetsBinding.instance.platformDispatcher.locale.languageCode == 'tr';
-String t(String en, String tr) => _tr ? tr : en;
+late SharedPreferences prefs;
 
-class MixerApp extends StatelessWidget {
+/// 'en' or 'tr'. Until the user picks one, the phone's language decides.
+String get appLang =>
+    prefs.getString('lang') ??
+    (WidgetsBinding.instance.platformDispatcher.locale.languageCode == 'tr' ? 'tr' : 'en');
+String t(String en, String tr) => appLang == 'tr' ? tr : en;
+
+/// 1.5 → "150%" in English, "%150" in Turkish.
+String pct(double v) => appLang == 'tr' ? '%${(v * 100).round()}' : '${(v * 100).round()}%';
+
+class MixerApp extends StatefulWidget {
   const MixerApp({super.key});
+
+  @override
+  State<MixerApp> createState() => _MixerAppState();
+}
+
+class _MixerAppState extends State<MixerApp> {
+  bool get _tourDone => prefs.getBool('tourDone') ?? false;
+
+  void _changed() => setState(() {});
 
   @override
   Widget build(BuildContext context) {
@@ -25,7 +49,15 @@ class MixerApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: theme(Brightness.light),
       darkTheme: theme(Brightness.dark),
-      home: const MixerPage(),
+      home: _tourDone
+          ? MixerPage(onLanguageChanged: _changed)
+          : OnboardingScreen(
+              onLanguageChanged: _changed,
+              onDone: () async {
+                await prefs.setBool('tourDone', true);
+                _changed();
+              },
+            ),
     );
   }
 }
@@ -44,7 +76,8 @@ class AppEntry {
 }
 
 class MixerPage extends StatefulWidget {
-  const MixerPage({super.key});
+  const MixerPage({super.key, required this.onLanguageChanged});
+  final VoidCallback onLanguageChanged;
   @override
   State<MixerPage> createState() => _MixerPageState();
 }
@@ -126,7 +159,16 @@ class _MixerPageState extends State<MixerPage> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(title: Text(t('App Mixer', 'Ses Mikseri'))),
+      appBar: AppBar(
+        title: Text('App Mixer'),
+        actions: [
+          IconButton(
+            tooltip: t('Settings', 'Ayarlar'),
+            icon: const Icon(Icons.settings_outlined),
+            onPressed: _openSettings,
+          ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
         children: [
@@ -137,8 +179,10 @@ class _MixerPageState extends State<MixerPage> with WidgetsBindingObserver {
               title: Text(t('Mixer', 'Mikser'),
                   style: const TextStyle(fontWeight: FontWeight.w600)),
               subtitle: Text(running
-                  ? t('On — volumes below are applied', 'Açık — aşağıdaki sesler uygulanıyor')
-                  : t('Off — apps play at normal volume', 'Kapalı — uygulamalar normal seste')),
+                  ? t('On — turns itself off after 10 minutes with no sound',
+                      'Açık — 10 dakika ses olmazsa kendini kapatır')
+                  : t('Off — apps play at normal volume. Nothing runs in the background.',
+                      'Kapalı — uygulamalar normal seste. Arka planda hiçbir şey çalışmaz.')),
             ),
           ),
           if (earpiece) ...[
@@ -162,10 +206,13 @@ class _MixerPageState extends State<MixerPage> with WidgetsBindingObserver {
               leading: Icon(panel ? Icons.volume_up : Icons.volume_off_outlined),
               title: Text(t('Volume key panel', 'Ses tuşu paneli')),
               subtitle: Text(panel
-                  ? t('On — press a volume key to see every app’s slider.',
-                      'Açık — ses tuşuna basınca her uygulamanın kaydırıcısı çıkar.')
+                  ? (running
+                      ? t('On — press a volume key to see every app’s slider.',
+                          'Açık — ses tuşuna basınca her uygulamanın kaydırıcısı çıkar.')
+                      : t('Ready — works while the mixer is on. Until then the volume keys work as usual.',
+                          'Hazır — mikser açıkken çalışır. O zamana kadar ses tuşları her zamanki gibi.'))
                   : t('Off — tap, then turn on "App Mixer volume panel" under Accessibility.',
-                      'Kapalı — dokun, Erişilebilirlik’te "Ses Mikseri ses paneli"ni aç.')),
+                      'Kapalı — dokun, Erişilebilirlik’te "App Mixer ses paneli"ni aç.')),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => _ch.invokeMethod('openAccessibility'),
             ),
@@ -191,6 +238,72 @@ class _MixerPageState extends State<MixerPage> with WidgetsBindingObserver {
             ),
           ...apps.map((a) => _appTile(a, cs)),
         ],
+      ),
+    );
+  }
+
+  Future<void> _openSettings() async {
+    final version = await _ch.invokeMethod<String>('version') ?? '';
+    if (!mounted) return;
+    await showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          final cs = Theme.of(ctx).colorScheme;
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(t('Language', 'Dil'), style: Theme.of(ctx).textTheme.titleSmall),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: SegmentedButton<String>(
+                      segments: const [
+                        ButtonSegment(value: 'en', label: Text('English')),
+                        ButtonSegment(value: 'tr', label: Text('Türkçe')),
+                      ],
+                      selected: {appLang},
+                      onSelectionChanged: (v) async {
+                        await prefs.setString('lang', v.first);
+                        setSheet(() {});
+                        widget.onLanguageChanged();
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.slideshow_outlined),
+                    title: Text(t('Show the tour again', 'Tanıtımı tekrar göster')),
+                    onTap: () async {
+                      Navigator.pop(ctx);
+                      await prefs.setBool('tourDone', false);
+                      widget.onLanguageChanged();
+                    },
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.code),
+                    title: Text(t('Source code', 'Kaynak kodu')),
+                    subtitle: const Text('github.com/Bayraminadresi/app-mixer'),
+                    onTap: () => _ch.invokeMethod('openUrl', {'url': 'https://github.com/Bayraminadresi/app-mixer'}),
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.info_outline),
+                    title: Text(t('Version', 'Sürüm')),
+                    subtitle: Text('$version · MIT', style: TextStyle(color: cs.onSurfaceVariant)),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -289,7 +402,7 @@ class _MixerPageState extends State<MixerPage> with WidgetsBindingObserver {
                     ],
                   ),
                 ),
-                Text('${(v * 100).round()}%',
+                Text(pct(v),
                     style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()])),
                 IconButton(
                   tooltip: v == 0 ? t('Unmute', 'Sesi aç') : t('Mute', 'Sessize al'),
@@ -313,7 +426,7 @@ class _MixerPageState extends State<MixerPage> with WidgetsBindingObserver {
               min: 0,
               max: 2,
               divisions: 40,
-              label: '${(v * 100).round()}%',
+              label: pct(v),
               onChanged: (x) => _setVolume(a.pkg, x),
               onChangeEnd: (x) => Future.delayed(
                   const Duration(milliseconds: 1500), () => dragging.remove(a.pkg)),

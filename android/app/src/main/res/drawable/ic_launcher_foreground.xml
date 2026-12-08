@@ -1,0 +1,18 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+<path android:fillColor="#FFFFFFFF" android:pathData="M34,30 a7,7 0 0,1 7,7 v34 a7,7 0 0,1 -14,0 v-34 a7,7 0 0,1 7,-7z"/>
+<path android:strokeColor="#FF1B1B1B" android:strokeWidth="5" android:strokeLineCap="round" android:pathData="M34,72 L34,60.1"/>
+<path android:fillColor="#FFB0B0B0" android:pathData="M32.9,54.6 a1.1,1.1 0 1,0 2.2,0 a1.1,1.1 0 1,0 -2.2,0z"/>
+<path android:fillColor="#FFB0B0B0" android:pathData="M32.9,50.0 a1.1,1.1 0 1,0 2.2,0 a1.1,1.1 0 1,0 -2.2,0z"/>
+<path android:fillColor="#FFB0B0B0" android:pathData="M32.9,45.4 a1.1,1.1 0 1,0 2.2,0 a1.1,1.1 0 1,0 -2.2,0z"/>
+<path android:fillColor="#FFB0B0B0" android:pathData="M32.9,40.8 a1.1,1.1 0 1,0 2.2,0 a1.1,1.1 0 1,0 -2.2,0z"/>
+<path android:fillColor="#FFB0B0B0" android:pathData="M32.9,36.2 a1.1,1.1 0 1,0 2.2,0 a1.1,1.1 0 1,0 -2.2,0z"/>
+<path android:fillColor="#FFFFFFFF" android:pathData="M54,30 a7,7 0 0,1 7,7 v34 a7,7 0 0,1 -14,0 v-34 a7,7 0 0,1 7,-7z"/>
+<path android:strokeColor="#FF1B1B1B" android:strokeWidth="5" android:strokeLineCap="round" android:pathData="M54,72 L54,44.8"/>
+<path android:fillColor="#FFB0B0B0" android:pathData="M52.9,39.3 a1.1,1.1 0 1,0 2.2,0 a1.1,1.1 0 1,0 -2.2,0z"/>
+<path android:fillColor="#FFFFFFFF" android:pathData="M74,30 a7,7 0 0,1 7,7 v34 a7,7 0 0,1 -14,0 v-34 a7,7 0 0,1 7,-7z"/>
+<path android:strokeColor="#FF1B1B1B" android:strokeWidth="5" android:strokeLineCap="round" android:pathData="M74,72 L74,53.3"/>
+<path android:fillColor="#FFB0B0B0" android:pathData="M72.9,47.8 a1.1,1.1 0 1,0 2.2,0 a1.1,1.1 0 1,0 -2.2,0z"/>
+<path android:fillColor="#FFB0B0B0" android:pathData="M72.9,43.2 a1.1,1.1 0 1,0 2.2,0 a1.1,1.1 0 1,0 -2.2,0z"/>
+<path android:fillColor="#FFB0B0B0" android:pathData="M72.9,38.6 a1.1,1.1 0 1,0 2.2,0 a1.1,1.1 0 1,0 -2.2,0z"/>
+<path android:fillColor="#FFD71921" android:pathData="M32.6,54 a1.6,1.6 0 1,0 3.2,0 a1.6,1.6 0 1,0 -3.2,0z"/>
+</vector>

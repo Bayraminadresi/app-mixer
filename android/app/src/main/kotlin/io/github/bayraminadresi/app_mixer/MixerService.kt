@@ -12,6 +12,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
 import android.media.audiofx.AudioEffect
 import android.media.audiofx.DynamicsProcessing
 import android.os.Build
@@ -37,7 +39,11 @@ class MixerService : Service() {
         private const val TAG = "AppMixer"
         private const val CHANNEL = "mixer"
         private const val PREFS = "mixer_volumes"
-        private const val POLL_MS = 1500L
+        /** Safety re-scan; real scans are triggered by Android's playback-change callback. */
+        private const val POLL_MS = 10_000L
+        /** The mixer turns itself off after this long with no app playing sound. */
+        const val IDLE_STOP_MS = 10 * 60_000L
+        const val ACTION_STOP = "io.github.bayraminadresi.app_mixer.STOP"
         const val MAX_VOLUME = 2.0f
 
         @Volatile var running = false
@@ -47,6 +53,13 @@ class MixerService : Service() {
 
         fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         fun volumeOf(ctx: Context, pkg: String) = prefs(ctx).getFloat(pkg, 1f)
+
+        /** App language chosen in the app (stored by Flutter's shared_preferences), else the phone's. */
+        fun isTurkish(ctx: Context): Boolean {
+            val lang = ctx.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+                .getString("flutter.lang", null)
+            return (lang ?: ctx.resources.configuration.locales[0].language) == "tr"
+        }
 
         fun hasDump(ctx: Context) =
             ctx.checkSelfPermission(Manifest.permission.DUMP) == PackageManager.PERMISSION_GRANTED
@@ -87,10 +100,31 @@ class MixerService : Service() {
         }
     }
 
+    private var lastSound = System.currentTimeMillis()
+
     private val poll = object : Runnable {
         override fun run() {
             if (hasDump(this@MixerService)) scanDumpsys()
+            val am = getSystemService(AudioManager::class.java)
+            if (am.isMusicActive || am.mode != AudioManager.MODE_NORMAL || sessions.values.any { it.playing && !it.fromBroadcast }) {
+                lastSound = System.currentTimeMillis()
+            }
+            if (System.currentTimeMillis() - lastSound > IDLE_STOP_MS) {
+                Log.i(TAG, "idle, stopping")
+                stopSelf()
+                return
+            }
             handler.postDelayed(this, POLL_MS)
+        }
+    }
+
+    private val scanNow = Runnable { if (hasDump(this@MixerService)) scanDumpsys() }
+
+    // Fires whenever any app starts, pauses or stops playing: scan only then, not on a fast timer.
+    private val playbackCallback = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
+            handler.removeCallbacks(scanNow)
+            handler.postDelayed(scanNow, 250)
         }
     }
 
@@ -98,6 +132,7 @@ class MixerService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        lastError = null
         startAsForeground()
         worker = HandlerThread("mixer").also { it.start() }
         handler = Handler(worker.looper)
@@ -107,18 +142,29 @@ class MixerService : Service() {
         }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, RECEIVER_EXPORTED)
         else registerReceiver(receiver, filter)
+        getSystemService(AudioManager::class.java).registerAudioPlaybackCallback(playbackCallback, handler)
         running = true
         handler.post(poll)
+        VolumeKeyService.mixerStateChanged()
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    // Not sticky: if Android stops the mixer it stays off until the user turns it on again.
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) stopSelf()
+        return START_NOT_STICKY
+    }
 
     override fun onDestroy() {
         running = false
+        VolumeKeyService.mixerStateChanged()
+        try { getSystemService(AudioManager::class.java).unregisterAudioPlaybackCallback(playbackCallback) } catch (_: Exception) {}
         try { unregisterReceiver(receiver) } catch (_: Exception) {}
         handler.removeCallbacksAndMessages(null)
+        // Take this run's sessions now, so a quick restart cannot have its new sessions released.
+        val old = sessions.values.toList()
+        sessions.clear()
         handler.post {
-            sessions.keys.toList().forEach { detach(it) }
+            old.forEach { try { it.effect?.release() } catch (_: Exception) {} }
             worker.quitSafely()
         }
         super.onDestroy()
@@ -133,12 +179,19 @@ class MixerService : Service() {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val tr = resources.configuration.locales[0].language == "tr"
+        val stop = PendingIntent.getService(
+            this, 1, Intent(this, MixerService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val tr = isTurkish(this)
         val n = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_mixer)
-            .setContentTitle(if (tr) "Ses mikseri açık" else "App Mixer is on")
-            .setContentText(if (tr) "Uygulama sesleri ayrı ayrı ayarlanıyor" else "Per-app volumes are applied")
+            .setContentTitle(if (tr) "App Mixer açık" else "App Mixer is on")
+            .setContentText(
+                if (tr) "10 dakika ses olmazsa kendini kapatır" else "Turns itself off after 10 minutes of silence"
+            )
             .setContentIntent(open)
+            .addAction(Notification.Action.Builder(null, if (tr) "Durdur" else "Stop", stop).build())
             .setOngoing(true)
             .build()
         if (Build.VERSION.SDK_INT >= 34) {

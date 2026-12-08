@@ -1,6 +1,7 @@
 package io.github.bayraminadresi.app_mixer
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.KeyguardManager
 import android.content.ComponentName
 import android.content.Context
@@ -31,6 +32,13 @@ class VolumeKeyService : AccessibilityService() {
     companion object {
         private const val HIDE_MS = 3000L
         private const val HIDE_EXPANDED_MS = 6000L
+
+        private var instance: VolumeKeyService? = null
+
+        /** Called by the mixer when it starts or stops. */
+        fun mixerStateChanged() {
+            instance?.let { svc -> svc.main.post { svc.applyMode() } }
+        }
 
         fun isEnabled(ctx: Context): Boolean {
             val list = Settings.Secure.getString(
@@ -67,7 +75,8 @@ class VolumeKeyService : AccessibilityService() {
     private val refresh = object : Runnable {
         override fun run() {
             if (root == null) return
-            if (!expanded && (currentApps() != shownApps || foregroundPkg != shownForeground)) build()
+            val dragging = appSliders.values.any { it.dragging } || mediaSlider?.dragging == true
+            if (!dragging && !expanded && (currentApps() != shownApps || foregroundPkg != shownForeground)) build()
             else syncLevels()
             main.postDelayed(this, 700)
         }
@@ -76,6 +85,29 @@ class VolumeKeyService : AccessibilityService() {
     override fun onServiceConnected() {
         am = getSystemService(AudioManager::class.java)
         wm = getSystemService(WindowManager::class.java)
+        instance = this
+        applyMode()
+    }
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        super.onDestroy()
+    }
+
+    /**
+     * While the mixer is off the service sleeps: no key filtering, no window events,
+     * so the volume keys open the normal Nothing panel and nothing runs in the background.
+     */
+    private fun applyMode() {
+        val on = MixerService.running
+        val info = serviceInfo ?: return
+        info.flags = if (on) AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS else 0
+        info.eventTypes = if (on) AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED else 0
+        serviceInfo = info
+        if (!on) {
+            hidePanel()
+            foregroundPkg = null
+        }
     }
 
     /** Remembers the app in front, using only window-change events (no screen content). */
@@ -102,6 +134,7 @@ class VolumeKeyService : AccessibilityService() {
     override fun onKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
         if (code != KeyEvent.KEYCODE_VOLUME_UP && code != KeyEvent.KEYCODE_VOLUME_DOWN) return false
+        if (!MixerService.running) return false
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) consuming = shouldHandle()
         if (!consuming) return false
         if (event.action == KeyEvent.ACTION_DOWN) {
@@ -152,6 +185,11 @@ class VolumeKeyService : AccessibilityService() {
             .withEndAction { try { wm.removeView(r) } catch (_: Exception) {} }.start()
     }
 
+    private fun pct(v: Float): String {
+        val n = (v * 100).roundToInt()
+        return if (MixerService.isTurkish(this)) "%$n" else "$n%"
+    }
+
     private fun dp(v: Float) = (v * resources.displayMetrics.density).roundToInt()
 
     private fun appIcon(pkg: String?) =
@@ -176,6 +214,10 @@ class VolumeKeyService : AccessibilityService() {
 
     private fun build() {
         val colors = PanelColors(this)
+        // Nothing's size on a tall screen; shorter sliders when the phone is turned sideways.
+        val screenDp = resources.configuration.screenHeightDp.toFloat()
+        val topDp = if (screenDp < 600f) 8f else 160f
+        val pillDp = (screenDp - topDp - 57f * 2 - 18f - 40f).coerceIn(120f, 277f)
         val apps = if (expanded) emptyList() else currentApps()
         shownApps = if (expanded) shownApps else apps
         shownForeground = foregroundPkg
@@ -194,7 +236,7 @@ class VolumeKeyService : AccessibilityService() {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
             addView(top ?: Space(context), LinearLayout.LayoutParams(dp(57f), dp(57f)))
-            addView(slider, LinearLayout.LayoutParams(dp(57f), dp(277f)).apply { topMargin = dp(9f) })
+            addView(slider, LinearLayout.LayoutParams(dp(57f), dp(pillDp)).apply { topMargin = dp(9f) })
             if (bottom != null) {
                 addView(bottom, LinearLayout.LayoutParams(dp(57f), dp(57f)).apply { topMargin = dp(9f) })
             }
@@ -274,7 +316,7 @@ class VolumeKeyService : AccessibilityService() {
                     this, colors, null, showChevron = false, markAt = 0.5f,
                     onChange = { f ->
                         MixerService.setVolume(this, pkg, f * MixerService.MAX_VOLUME)
-                        appSliders[pkg]?.caption = "${(f * MixerService.MAX_VOLUME * 100).roundToInt()}%"
+                        appSliders[pkg]?.caption = pct(f * MixerService.MAX_VOLUME)
                     },
                     onTouch = { keepOpen() },
                     onChevron = {},
@@ -297,7 +339,7 @@ class VolumeKeyService : AccessibilityService() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = 0
-            y = dp(160f)
+            y = dp(topDp)
         }
         val old = root
         root = row
@@ -331,7 +373,7 @@ class VolumeKeyService : AccessibilityService() {
             if (s.dragging) continue
             val v = MixerService.volumeOf(this, pkg)
             s.level = v / MixerService.MAX_VOLUME
-            s.caption = "${(v * 100).roundToInt()}%"
+            s.caption = pct(v)
         }
     }
 }

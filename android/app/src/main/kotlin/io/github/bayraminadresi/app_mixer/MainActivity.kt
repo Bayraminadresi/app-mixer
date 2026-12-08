@@ -51,6 +51,15 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
                     "apps" -> result.success(apps())
+                    "version" -> result.success(
+                        packageManager.getPackageInfo(packageName, 0).versionName
+                    )
+                    "openUrl" -> {
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(call.argument<String>("url"))))
+                        } catch (_: Exception) {}
+                        result.success(true)
+                    }
                     "openAccessibility" -> {
                         startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
                         result.success(true)
