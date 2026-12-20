@@ -1,0 +1,18 @@
+Android has one volume for all media. When two apps play at once, say a meeting and a video, you cannot turn one down and the other up. App Mixer adds a volume slider to each app that is playing sound.
+
+What you can do:
+* A slider for every app that plays sound, from 0% to 200%, plus a mute button. Each app's volume is remembered.
+* An optional volume panel on the volume keys, with a slider for each playing app next to the media slider.
+* Guided setup that takes you to the right Accessibility screen and starts the mixer when you come back.
+* A warning when a call app sends all sound to the earpiece.
+* Runs only when you want it: it turns itself off after 10 minutes with no sound.
+* English and Turkish, with a short tour on first start.
+
+Full mode: without setup, App Mixer finds music players that announce their sound. To find every app (YouTube, browsers, meetings, games), grant one permission once from a computer: adb shell pm grant io.github.bayraminadresi.app_mixer android.permission.DUMP
+
+How it works: App Mixer attaches Android's own audio effect (DynamicsProcessing) to each app's sound and changes its gain. A limiter keeps volumes above 100% from distorting.
+
+Privacy:
+* No internet permission.
+* Accessibility is used only for the volume keys and to know which app is open. It does not read the screen.
+* No account, no ads, no analytics, no trackers. Open source (MIT).

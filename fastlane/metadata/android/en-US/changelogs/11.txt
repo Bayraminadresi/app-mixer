@@ -1,0 +1,2 @@
+* Turning the mixer on now asks you to turn on the volume panel, opens Accessibility with App Mixer highlighted, and starts the mixer when you come back.
+* The full mode and volume panel cards only show while they are needed; both are listed in Settings.
