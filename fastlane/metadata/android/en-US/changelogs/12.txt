@@ -1,0 +1,1 @@
+* Privacy: the app's settings are no longer included in cloud backups or phone-to-phone transfers.
