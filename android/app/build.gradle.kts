@@ -59,6 +59,18 @@ android {
             }
         }
     }
+
+    // The tests in src/test run on the computer with Robolectric; nothing of it goes into the APK.
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.18.1")
 }
 
 kotlin {

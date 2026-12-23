@@ -20,6 +20,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.Log
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.log10
@@ -81,10 +82,32 @@ class MixerService : Service() {
                 Log.w(TAG, "applyGain", e)
             }
         }
+
+        /** One audio session in the output of `dumpsys audio`. */
+        internal data class Playback(val uid: Int, val playing: Boolean)
+
+        // Line example: "AudioPlaybackConfiguration piid:39 ... u/pid:10209/2838 state:started ... sessionId:31921 ..."
+        private val lineRe = Regex("""u/pid:(\d+)/\d+\s+state:(\w+).*?sessionId:(\d+)""")
+
+        /** Sessions of other apps by id. System sounds, released players and [myUid] are left out. */
+        internal fun parseDumpsys(text: String, myUid: Int): Map<Int, Playback> {
+            val seen = HashMap<Int, Playback>()
+            for (line in text.lineSequence()) {
+                if (!line.contains("AudioPlaybackConfiguration")) continue
+                val m = lineRe.find(line) ?: continue
+                val uid = m.groupValues[1].toInt()
+                val state = m.groupValues[2]
+                val id = m.groupValues[3].toInt()
+                if (id == 0 || uid < 10000 || uid == myUid || state == "released") continue
+                seen[id] = Playback(uid, state == "started" || seen[id]?.playing == true)
+            }
+            return seen
+        }
     }
 
     private lateinit var worker: HandlerThread
-    private lateinit var handler: Handler
+    internal lateinit var handler: Handler
+        private set
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -100,16 +123,17 @@ class MixerService : Service() {
         }
     }
 
-    private var lastSound = System.currentTimeMillis()
+    // Time since boot, so changing the phone's clock cannot stop the mixer early or keep it on.
+    private var lastSound = SystemClock.elapsedRealtime()
 
     private val poll = object : Runnable {
         override fun run() {
             if (hasDump(this@MixerService)) scanDumpsys()
             val am = getSystemService(AudioManager::class.java)
             if (am.isMusicActive || am.mode != AudioManager.MODE_NORMAL || sessions.values.any { it.playing && !it.fromBroadcast }) {
-                lastSound = System.currentTimeMillis()
+                lastSound = SystemClock.elapsedRealtime()
             }
-            if (System.currentTimeMillis() - lastSound > IDLE_STOP_MS) {
+            if (SystemClock.elapsedRealtime() - lastSound > IDLE_STOP_MS) {
                 Log.i(TAG, "idle, stopping")
                 stopSelf()
                 return
@@ -233,9 +257,6 @@ class MixerService : Service() {
         try { s.effect?.release() } catch (_: Exception) {}
     }
 
-    // Line example: "AudioPlaybackConfiguration piid:39 ... u/pid:10209/2838 state:started ... sessionId:31921 ..."
-    private val lineRe = Regex("""u/pid:(\d+)/\d+\s+state:(\w+).*?sessionId:(\d+)""")
-
     private fun scanDumpsys() {
         val text = try {
             val p = ProcessBuilder("dumpsys", "audio").redirectErrorStream(true).start()
@@ -246,19 +267,15 @@ class MixerService : Service() {
             lastError = "dumpsys: ${e.message}"
             return
         }
-        val myUid = applicationInfo.uid
+        applyScan(text)
+    }
+
+    /** Brings [sessions] in line with a fresh `dumpsys audio` output. */
+    internal fun applyScan(text: String) {
         val seen = HashMap<Int, Pair<String, Boolean>>()
-        for (line in text.lineSequence()) {
-            if (!line.contains("AudioPlaybackConfiguration")) continue
-            val m = lineRe.find(line) ?: continue
-            val uid = m.groupValues[1].toInt()
-            val state = m.groupValues[2]
-            val id = m.groupValues[3].toInt()
-            if (id == 0 || uid < 10000 || uid == myUid || state == "released") continue
-            val pkg = packageManager.getPackagesForUid(uid)?.firstOrNull() ?: continue
-            val playing = state == "started"
-            val prev = seen[id]
-            seen[id] = pkg to (playing || prev?.second == true)
+        for ((id, p) in parseDumpsys(text, applicationInfo.uid)) {
+            val pkg = packageManager.getPackagesForUid(p.uid)?.firstOrNull() ?: continue
+            seen[id] = pkg to p.playing
         }
         for ((id, v) in seen) attach(id, v.first, fromBroadcast = false, playing = v.second)
         // Sessions that disappeared from the dump are gone, unless a player announced them.

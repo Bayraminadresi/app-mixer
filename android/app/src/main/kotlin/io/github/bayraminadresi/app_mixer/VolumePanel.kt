@@ -162,6 +162,7 @@ class PillSlider(
                 if (!dragging && showChevron && e.y > height - dp(60f)) onChevron()
                 dragging = false
             }
+            MotionEvent.ACTION_CANCEL -> dragging = false
         }
         return true
     }

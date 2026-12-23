@@ -47,3 +47,47 @@ jobs:
       - run: flutter pub get --enforce-lockfile
       - run: flutter analyze --no-pub
       - run: flutter test --no-pub
+
+  # The Kotlin side: per-app volume, reading the playing apps and the volume key panel.
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Keep Flutter and packages between runs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/flutter
+            ~/.pub-cache
+          key: flutter-${{ env.FLUTTER_VERSION }}-${{ hashFiles('pubspec.lock') }}
+
+      - name: Get Flutter
+        run: |
+          if [ ! -x ~/flutter/bin/flutter ]; then
+            git clone --quiet --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git ~/flutter
+          fi
+          test "$(git -C ~/flutter rev-parse HEAD)" = "$FLUTTER_COMMIT"
+          echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
+
+      - run: flutter pub get --enforce-lockfile
+
+      - name: Keep Gradle and the Android test libraries between runs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.m2/repository
+          key: gradle-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle/wrapper/gradle-wrapper.properties', 'pubspec.lock') }}
+
+      # Only writes gradlew and local.properties, which are not in git.
+      - run: flutter build apk --config-only --debug --no-pub
+      - name: Kotlin tests
+        working-directory: android
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64" # Robolectric needs 21 for Android 16
+          ./gradlew :app:testDebugUnitTest --console=plain
