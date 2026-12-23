@@ -50,6 +50,29 @@ void main() {
     });
   });
 
+  group('Settings fits', () {
+    for (final (name, size, scale) in [
+      ('a small phone', const Size(360, 640), 1.0),
+      ('a phone on its side', const Size(914, 411), 1.0),
+      ('large text', const Size(411, 914), 2.0),
+    ]) {
+      testWidgets(name, (tester) async {
+        await openApp(tester, mixer);
+        tester.view.physicalSize = size * tester.view.devicePixelRatio;
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Settings'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        await tester.ensureVisible(find.text('9.8.7 · MIT'));
+        await tester.pumpAndSettle();
+        expect(tester.getBottomLeft(find.text('9.8.7 · MIT')).dy, lessThanOrEqualTo(size.height));
+        await closeApp(tester);
+      });
+    }
+  });
+
   group('tour', () {
     testWidgets('shows four pages, then the mixer, and does not come back', (tester) async {
       await openApp(tester, mixer, tourDone: false);

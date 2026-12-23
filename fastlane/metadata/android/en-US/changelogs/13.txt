@@ -1,0 +1,3 @@
+* Fixed: after muting an app in the list, the screen kept showing the old volume when you changed it from the volume key panel.
+* Fixed: the slider could jump away when you let go and held it again right away.
+* Fixed: Settings did not fit on small screens, with large text or with the phone on its side.

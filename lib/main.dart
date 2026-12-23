@@ -87,7 +87,10 @@ class _MixerPageState extends State<MixerPage> with WidgetsBindingObserver {
   String pkg = '';
   String? error;
   List<AppEntry> apps = [];
+  /// Volumes just set on this screen. They hide the polled value until the
+  /// polling has caught up; see [_release].
   final Map<String, double> dragging = {};
+  final Map<String, Timer> _releases = {};
   final Map<String, Uint8List?> icons = {};
   Timer? timer;
 
@@ -108,6 +111,9 @@ class _MixerPageState extends State<MixerPage> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     timer?.cancel();
+    for (final r in _releases.values) {
+      r.cancel();
+    }
     super.dispose();
   }
 
@@ -204,8 +210,18 @@ class _MixerPageState extends State<MixerPage> with WidgetsBindingObserver {
   }
 
   void _setVolume(String p, double v) {
+    _releases.remove(p)?.cancel();
     setState(() => dragging[p] = v);
     _ch.invokeMethod('setVolume', {'pkg': p, 'value': v});
+  }
+
+  /// Shows the polled volume of [p] again shortly after the last change here.
+  void _release(String p) {
+    _releases.remove(p)?.cancel();
+    _releases[p] = Timer(const Duration(milliseconds: 1500), () {
+      _releases.remove(p);
+      setState(() => dragging.remove(p));
+    });
   }
 
   @override
@@ -296,11 +312,14 @@ class _MixerPageState extends State<MixerPage> with WidgetsBindingObserver {
     await showModalBottomSheet(
       context: context,
       showDragHandle: true,
+      // As tall as it needs to be, and it scrolls when the screen is too short.
+      isScrollControlled: true,
+      useSafeArea: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) {
           final cs = Theme.of(ctx).colorScheme;
           return SafeArea(
-            child: Padding(
+            child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -460,7 +479,10 @@ class _MixerPageState extends State<MixerPage> with WidgetsBindingObserver {
                 IconButton(
                   tooltip: v == 0 ? t('Unmute', 'Sesi aç') : t('Mute', 'Sessize al'),
                   icon: Icon(v == 0 ? Icons.volume_off : Icons.volume_up),
-                  onPressed: () => _setVolume(a.pkg, v == 0 ? 1.0 : 0.0),
+                  onPressed: () {
+                    _setVolume(a.pkg, v == 0 ? 1.0 : 0.0);
+                    _release(a.pkg);
+                  },
                 ),
                 if (!a.active)
                   IconButton(
@@ -481,8 +503,8 @@ class _MixerPageState extends State<MixerPage> with WidgetsBindingObserver {
               divisions: 40,
               label: pct(v),
               onChanged: (x) => _setVolume(a.pkg, x),
-              onChangeEnd: (x) => Future.delayed(
-                  const Duration(milliseconds: 1500), () => dragging.remove(a.pkg)),
+              onChangeStart: (_) => _releases.remove(a.pkg)?.cancel(),
+              onChangeEnd: (_) => _release(a.pkg),
             ),
           ],
         ),

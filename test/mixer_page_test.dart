@@ -234,6 +234,36 @@ void main() {
       await closeApp(tester);
     });
 
+    testWidgets('follows a volume set elsewhere after mute', (tester) async {
+      mixer.addApp('a', 'Music');
+      await openApp(tester, mixer);
+      await tester.tap(find.byTooltip('Mute'));
+      await tester.pump(const Duration(seconds: 2));
+      mixer.apps.first['volume'] = 0.5;
+      await waitForRefresh(tester);
+      expect(find.text('50%'), findsOneWidget);
+      expect(find.byTooltip('Mute'), findsOneWidget);
+      await closeApp(tester);
+    });
+
+    testWidgets('a slider that is held again keeps its place', (tester) async {
+      mixer.addApp('a', 'Music');
+      await openApp(tester, mixer);
+      await tester.drag(find.byType(Slider), const Offset(600, 0));
+      await tester.pump(const Duration(milliseconds: 1000));
+      final finger = await tester.startGesture(tester.getCenter(find.byType(Slider)));
+      await finger.moveBy(const Offset(-30, 0));
+      await finger.moveBy(const Offset(-400, 0));
+      await tester.pump();
+      expect(find.text('0%'), findsOneWidget);
+      mixer.apps.first['volume'] = 0.5;
+      await tester.pump(const Duration(milliseconds: 1000));
+      await tester.pump(const Duration(milliseconds: 1000));
+      expect(find.text('0%'), findsOneWidget);
+      await finger.up();
+      await closeApp(tester);
+    });
+
     testWidgets('a volume above the limit does not break the slider', (tester) async {
       mixer.addApp('a', 'Music', volume: 2.5);
       await openApp(tester, mixer);
