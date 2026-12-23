@@ -1,0 +1,2 @@
+* Fixed: a slider in the volume key panel could get stuck as held after Android interrupted a touch.
+* Fixed: the 10 minute automatic stop no longer depends on the clock of the phone.
